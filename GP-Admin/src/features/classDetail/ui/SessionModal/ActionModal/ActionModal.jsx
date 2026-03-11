@@ -101,6 +101,7 @@ const ActionModal = ({
   };
 
   const onAction = async () => {
+    if (isLoading) return;
     try {
       const values = await form.validateFields();
       const sessionData = {
@@ -119,11 +120,13 @@ const ActionModal = ({
           message.success(msg);
           handleCancel();
         },
+        onError: (error) => {
+          const errorMsg = error?.response?.data?.message || error?.message || 'Failed to save session';
+          message.error(errorMsg);
+        },
       });
-    } catch (error) {
-      message.error(
-        error?.response?.data?.message || 'Please fill in all fields correctly.'
-      );
+    } catch {
+      // form.validateFields rejection — inline errors already shown
     }
   };
 
@@ -252,6 +255,7 @@ const ActionModal = ({
         <div className='flex justify-end gap-4 mt-6 px-6 pb-4'>
           <Button
             onClick={handleCancel}
+            disabled={isLoading}
             className='h-[52px] w-[124px] rounded-full border border-primaryColor text-primaryColor'
           >
             Cancel

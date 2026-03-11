@@ -52,14 +52,13 @@ const LoginPage = () => {
           setLoginSuccess('Login successful!')
           navigate('/')
         } else {
-          setLoginError('Invalid token received')
+          setLoginError({ general: 'Invalid token received' })
         }
       } else {
-        setLoginError('Login failed. Please try again.')
+        setLoginError({ general: 'Login failed. Please try again.' })
       }
     } catch (error) {
-      const message = error.response?.data?.message
-      setLoginError(message)
+      const message = error.response?.data?.message || 'Login failed. Please try again.'
       if (message.toLowerCase().includes('email')) {
         setLoginError({ email: message })
       } else if (message.toLowerCase().includes('password')) {
@@ -73,7 +72,7 @@ const LoginPage = () => {
   }
 
   const handlePasswordChange = () => {
-    setLoginError('')
+    setLoginError({})
     setPasswordTouched(true)
   }
 

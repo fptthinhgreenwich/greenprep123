@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import HeaderInfo from '@app/components/HeaderInfo';
 import {
     AudioOutlined,
@@ -54,7 +54,8 @@ const CreateExamPage = () => {
     const [previewData, setPreviewData] = useState(null);
     const { openConfirmModal, ModalComponent } = useConfirm();
     const [rejectOpen, setRejectOpen] = useState(false);
-
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
 
     const { mutateAsync: createExam } = useCreateTopic();
     const { mutateAsync: createTopicSection } = useCreateTopicSection();
@@ -151,69 +152,68 @@ const CreateExamPage = () => {
 };
 
 
-    const handleSaveExam = async () => {
+    const saveOrSubmitExam = useCallback(async (status) => {
+        if (submittingRef.current) return;
+        submittingRef.current = true;
+        setSubmitting(true);
 
         try {
-            const values = form.getFieldsValue();
-            if (!values.name) return message.error("Name is required");
-
-            let topicResponse;
-            if (topicId) {
-                topicResponse = await updateTopic({ id: topicId, data: { Name: values.name, Status: 'draft' } });
-                const savedTopicId = topicResponse.ID || topicResponse._ID || topicId;
-                await updateTopicSection({ topicId: savedTopicId, data: { sectionIds: selectedParts } });
-
-            } else {
-                topicResponse = await createExam({ Name: values.name, Status: 'draft' });
-                const savedTopicId = topicResponse.ID || topicResponse._ID;
-
-                if (!savedTopicId) return message.error("Cannot get topic ID");
-                for (const sectionId of selectedParts) {
-                    await createTopicSection({ topicId: savedTopicId, sectionId });
-                }
-            }
-
-            message.success(topicId ? "Topic updated successfully!" : "Topic created successfully!");
-            navigate("/exam");
-
-        } catch (error) {
-            console.error(error);
-            message.error("Failed to save topic");
-        }
-    };
-
-    const handleSubmitExam = async () => {
-        if (instructions.length < 5) {
-            message.warning("Please select skill before save");
+            // Validate form fields (triggers inline errors)
+            await form.validateFields();
+        } catch {
+            submittingRef.current = false;
+            setSubmitting(false);
             return;
         }
+
+        // For submit: require all 5 skills selected
+        if (status === 'submited' && instructions.length < 5) {
+            message.warning("Please select all 5 skills before submitting for review");
+            submittingRef.current = false;
+            setSubmitting(false);
+            return;
+        }
+
         try {
             const values = form.getFieldsValue();
-            if (!values.name) return message.error("Name is required");
-
             let topicResponse;
+
             if (topicId) {
-                topicResponse = await updateTopic({ id: topicId, data: { Name: values.name, Status: 'submited' } });
+                topicResponse = await updateTopic({ id: topicId, data: { Name: values.name, Status: status } });
                 const savedTopicId = topicResponse.ID || topicResponse._ID || topicId;
                 await updateTopicSection({ topicId: savedTopicId, data: { sectionIds: selectedParts } });
-
             } else {
-                topicResponse = await createExam({ Name: values.name, Status: 'submited' });
+                topicResponse = await createExam({ Name: values.name, Status: status });
                 const savedTopicId = topicResponse.ID || topicResponse._ID;
 
-                if (!savedTopicId) return message.error("Cannot get topic ID");
+                if (!savedTopicId) {
+                    message.error("Cannot get topic ID");
+                    return;
+                }
                 for (const sectionId of selectedParts) {
                     await createTopicSection({ topicId: savedTopicId, sectionId });
                 }
             }
 
-            message.success(topicId ? "Topic updated successfully!" : "Topic created successfully!");
+            message.success(topicId ? "Exam updated successfully!" : "Exam created successfully!");
             navigate("/exam");
-
         } catch (error) {
             console.error(error);
-            message.error("Failed to save topic");
+            const errorMsg = error?.response?.data?.message || error?.message || "Failed to save exam";
+            message.error(errorMsg);
+        } finally {
+            submittingRef.current = false;
+            setSubmitting(false);
         }
+    }, [form, instructions, topicId, selectedParts, updateTopic, updateTopicSection, createExam, createTopicSection, navigate]);
+
+    const handleSaveExam = (e) => {
+        if (e?.currentTarget) e.currentTarget.disabled = true;
+        saveOrSubmitExam('draft');
+    };
+    const handleSubmitExam = (e) => {
+        if (e?.currentTarget) e.currentTarget.disabled = true;
+        saveOrSubmitExam('submited');
     };
 
     const handleApproveExam = async () => {
@@ -221,8 +221,10 @@ const CreateExamPage = () => {
             title: 'Are you sure you want to approve this exam?',
             message: 'Once approved, the exam will be finalized and eligible to be added to a test sessions.',
             okText: "Approve",
-            okButtonColor: "#00a405 ",
+            okButtonColor: "#00a405",
             onConfirm: async () => {
+                if (submitting) return;
+                setSubmitting(true);
                 try {
                     if (!topicId) return message.error("Topic ID is missing");
                     await updateTopic({ id: topicId, data: { Status: 'approved' } });
@@ -231,12 +233,16 @@ const CreateExamPage = () => {
                 } catch (error) {
                     console.error(error);
                     message.error("Failed to approve exam");
+                } finally {
+                    setSubmitting(false);
                 }
             },
         });
     }
 
     const handleRejectExam = async (reason) => {
+        if (submitting) return;
+        setSubmitting(true);
         try {
             if (!topicId) return message.error("Topic ID is missing");
 
@@ -251,6 +257,8 @@ const CreateExamPage = () => {
         } catch (error) {
             console.error(error);
             message.error("Failed to reject exam");
+        } finally {
+            setSubmitting(false);
         }
     }
 
@@ -415,10 +423,10 @@ const CreateExamPage = () => {
 
                             {isViewMode && role?.includes("admin") && topicData?.Status === "submited" && (
                                 <Space>
-                                    <Button type="primary" style={{ background: "#00a405" }} onClick={() => handleApproveExam()}>
+                                    <Button type="primary" style={{ background: "#00a405" }} onClick={() => handleApproveExam()} loading={submitting}>
                                         Approve
                                     </Button>
-                                    <Button danger type="primary" style={{ background: "#9b1212" }} onClick={() => setRejectOpen(true)}>
+                                    <Button danger type="primary" style={{ background: "#9b1212" }} onClick={() => setRejectOpen(true)} disabled={submitting}>
                                         Reject
                                     </Button>
                                 </Space>
@@ -427,9 +435,13 @@ const CreateExamPage = () => {
                         <Form.Item
                             label="Exam Name"
                             name="name"
-                            rules={[{ required: true }]}
+                            rules={[
+                                { required: true, message: "Exam name is required" },
+                                { whitespace: true, message: "Exam name cannot be only whitespace" },
+                                { max: 200, message: "Exam name must be at most 200 characters" },
+                            ]}
                         >
-                            <Input placeholder="Enter exam name" disabled={isViewMode} />
+                            <Input placeholder="Enter exam name" disabled={isViewMode} maxLength={200} />
                         </Form.Item>
                     </Card>
 
@@ -486,18 +498,21 @@ const CreateExamPage = () => {
                     <Divider />
 
                     <div style={{ display: "flex", justifyContent: "space-between", marginTop: 24 }}>
-                        <Button type="primary" onClick={handlePreviewExam}>
+                        <Button type="primary" onClick={handlePreviewExam} disabled={submitting}>
                             Start Exam Preview
                         </Button>
                         <Space>
-                            <Button onClick={() => navigate('/exam')}>Cancel</Button>
+                            <Button onClick={() => navigate('/exam')} disabled={submitting}>Cancel</Button>
                             {!isViewMode && (
                                 <>
-                                    <Button type="primary" onClick={handleSaveExam}>Save As Draft</Button>
-                                    <Button type="primary" onClick={handleSubmitExam}>Submit For Review</Button>
+                                    <Button type="primary" onClick={handleSaveExam} loading={submitting} disabled={submitting}>
+                                        Save As Draft
+                                    </Button>
+                                    <Button type="primary" onClick={handleSubmitExam} loading={submitting} disabled={submitting}>
+                                        Submit For Review
+                                    </Button>
                                 </>
                             )}
-
                         </Space>
                     </div>
                     <ChooseSectionModal
